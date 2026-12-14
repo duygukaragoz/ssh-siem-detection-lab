@@ -103,28 +103,55 @@ password list against `labuser` on `target`.
 - SSH Successful Login After Multiple Failures (high) — triggered, correctly
   flagging that the attack succeeded.
 
-### 3. Tuning attempt — alert suppression on the EQL rule
+### 3. Tuning — diagnosing duplicate alerts on the EQL rule
 
 The high-severity rule fired **7 times** for a single hydra run instead of
-once, because hydra opens 4 parallel TCP connections and the EQL sequence
-matched once per connection/port combination. I added `alert_suppression`
-(group by `source.ip`, 10-minute window) to collapse these into one alert.
+once. I worked through this as a real tuning problem rather than guessing at
+a fix:
 
-**Result: did not fully work.** Re-running the same attack still produced 7
-alerts, not 1. My working theory: Kibana's alert suppression consolidates
-duplicate alerts *across rule executions*, but these 7 matches were all
-produced within the *same* execution (the whole attack finished in under a
-minute, inside one 1-minute rule interval), so there was nothing yet to
-de-duplicate against.
+**Hypothesis 1 — hydra's 4 parallel connections cause duplicate matches.**
+Tested by re-running the attack with `-t 1` (fully serial, one connection at
+a time). **Result: still 7 alerts.** Hypothesis rejected — concurrency in
+the attack tool was not the cause.
 
-I'm leaving this unresolved rather than papering over it, because it's a
-realistic finding: a detection author has to understand not just *what* a
-rule matches, but *how the tool being detected behaves* (hydra's concurrency)
-and *how the SIEM's own deduplication is scoped* (across executions, not
-within one). A production fix would likely be either lowering
-`-t` concurrency expectations out of scope, or aggregating in the rule
-query itself (e.g. a `terms` aggregation on `source.ip` with a single
-output document) rather than relying on post-hoc suppression.
+**Hypothesis 2 — Kibana's alert suppression isn't applying.** I had added
+`alert_suppression` (group by `source.ip`, 10-minute window) to the rule via
+the API; the rule definition confirmed it saved. I then queried the raw
+alert documents directly in Elasticsearch and checked for a
+`kibana.alert.suppression` field, which Kibana attaches to a suppressed
+alert. **Result: none of the 7 alerts carried it** — suppression never
+applied to this rule, even though the API accepted and stored the setting.
+
+**Root cause, confirmed:** the password list sends 11 attempts and only the
+last succeeds, so the target log has **10 consecutive failures**, not 5. My
+rule's EQL query reads `[failure] with runs=5` then `[success]`. Elastic's
+EQL engine treats "a run of at least 5" as satisfied by *any* 5-or-more-long
+window inside that run of 10, and reports each qualifying window as a
+separate sequence match. Ten consecutive failures produce several valid
+5-or-longer windows ending right before the success event, so the engine
+correctly reports several real sequence matches — Kibana just doesn't fold
+them into one alert here, and `alert_suppression` does not currently do that
+folding for EQL sequence rules.
+
+**Why I didn't "fix" this with a quick patch:** the tempting shortcut —
+dropping `with runs=5` to a plain 2-step sequence (`failure` → `success`,
+no run count) — breaks the behaviour verified in baseline scenario 1: a
+user who mistypes their password once or twice before logging in correctly
+would then trigger a "high severity, likely compromised account" alert,
+which is exactly the false positive the original threshold was designed to
+prevent. A real fix belongs upstream of the rule, not in the rule's
+matching logic: pre-aggregate failures per `source.ip` into a single rolled-up
+event (e.g. with an Elasticsearch transform) before the sequence rule ever
+sees them, so there's one failure-count document to chain against the
+success, not ten raw events the EQL engine can re-slice. That's a
+production-grade fix I'm noting here rather than building, since it needs
+infrastructure (a transform job) beyond this lab's scope.
+
+**Takeaway:** the SOC-relevant skill here isn't "write a rule that never
+duplicates" — it's being able to look at alert volume, form a falsifiable
+hypothesis, test it, reject it when the evidence says so, and correctly
+scope what a real fix would need versus what a quick patch would quietly
+break.
 
 ## What this does and doesn't demonstrate
 
