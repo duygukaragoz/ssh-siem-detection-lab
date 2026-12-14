@@ -1,0 +1,86 @@
+# Mini SOC lab: Elasticsearch + Kibana (single node, localhost only).
+# Lab use only: HTTP without TLS, bound to 127.0.0.1.
+services:
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    environment:
+      - discovery.type=single-node
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - xpack.security.enabled=true
+      - xpack.security.http.ssl.enabled=false
+      - xpack.license.self_generated.type=basic
+      - ES_JAVA_OPTS=-Xms1g -Xmx1g
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - esdata:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -s -u elastic:$${ELASTIC_PASSWORD} http://localhost:9200/_cluster/health | grep -q '\"status\":\"\\(green\\|yellow\\)\"'"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+
+  # One-shot job: sets the password of the internal kibana_system user.
+  setup:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${STACK_VERSION}
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+      - KIBANA_PASSWORD=${KIBANA_PASSWORD}
+    command: >
+      bash -c 'curl -s -X POST -u "elastic:$${ELASTIC_PASSWORD}"
+      -H "Content-Type: application/json"
+      http://elasticsearch:9200/_security/user/kibana_system/_password
+      -d "{\"password\":\"$${KIBANA_PASSWORD}\"}"'
+    restart: "no"
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${STACK_VERSION}
+    depends_on:
+      setup:
+        condition: service_completed_successfully
+    environment:
+      - ELASTICSEARCH_HOSTS=http://elasticsearch:9200
+      - ELASTICSEARCH_USERNAME=kibana_system
+      - ELASTICSEARCH_PASSWORD=${KIBANA_PASSWORD}
+      - XPACK_SECURITY_ENCRYPTIONKEY=${KB_ENC_KEY_SECURITY}
+      - XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY=${KB_ENC_KEY_SAVEDOBJ}
+      - XPACK_REPORTING_ENCRYPTIONKEY=${KB_ENC_KEY_REPORTING}
+    ports:
+      - "127.0.0.1:5601:5601"
+
+  # Lab target: Linux box with sshd. Auth log goes to the shared volume.
+  target:
+    build: ./target
+    ports:
+      - "127.0.0.1:2222:22"
+    volumes:
+      - authlogs:/shared
+
+  # Ships the target's auth log to Elasticsearch (Filebeat system module).
+  filebeat:
+    image: docker.elastic.co/beats/filebeat:${STACK_VERSION}
+    user: root
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      - ELASTIC_PASSWORD=${ELASTIC_PASSWORD}
+    command: filebeat -e --strict.perms=false
+    volumes:
+      - ./filebeat/filebeat.yml:/usr/share/filebeat/filebeat.yml:ro
+      - authlogs:/shared:ro
+
+  # Lab-only attacker (run on demand): docker compose --profile attack run attacker
+  attacker:
+    build: ./attacker
+    profiles: ["attack"]
+    depends_on:
+      - target
+    command: hydra -l labuser -P /passwords.txt -t 4 ssh://target
+
+volumes:
+  esdata:
+  authlogs:

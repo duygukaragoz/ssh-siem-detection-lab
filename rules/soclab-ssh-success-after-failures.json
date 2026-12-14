@@ -1,0 +1,73 @@
+{
+  "index": [
+    "filebeat-*"
+  ],
+  "interval": "1m",
+  "from": "now-6m",
+  "enabled": true,
+  "author": [
+    "soc-lab"
+  ],
+  "tags": [
+    "soc-lab",
+    "ssh"
+  ],
+  "max_signals": 100,
+  "false_positives": [
+    "Users mistyping their password"
+  ],
+  "rule_id": "soclab-ssh-success-after-failures",
+  "name": "SSH Successful Login After Multiple Failures",
+  "description": "A successful SSH login from a source IP that had five or more failed logins in the previous five minutes: possible successful password guessing.",
+  "type": "eql",
+  "language": "eql",
+  "query": "sequence by source.ip with maxspan=5m\n  [authentication where event.dataset == \"system.auth\" and event.outcome == \"failure\"] with runs=5\n  [authentication where event.dataset == \"system.auth\" and event.outcome == \"success\"]",
+  "severity": "high",
+  "risk_score": 73,
+  "threat": [
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0006",
+        "name": "Credential Access",
+        "reference": "https://attack.mitre.org/tactics/TA0006/"
+      },
+      "technique": [
+        {
+          "id": "T1110",
+          "name": "Brute Force",
+          "reference": "https://attack.mitre.org/techniques/T1110/",
+          "subtechnique": [
+            {
+              "id": "T1110.001",
+              "name": "Password Guessing",
+              "reference": "https://attack.mitre.org/techniques/T1110/001/"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0001",
+        "name": "Initial Access",
+        "reference": "https://attack.mitre.org/tactics/TA0001/"
+      },
+      "technique": [
+        {
+          "id": "T1078",
+          "name": "Valid Accounts",
+          "reference": "https://attack.mitre.org/techniques/T1078/",
+          "subtechnique": [
+            {
+              "id": "T1078.003",
+              "name": "Local Accounts",
+              "reference": "https://attack.mitre.org/techniques/T1078/003/"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

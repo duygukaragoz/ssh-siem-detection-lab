@@ -1,0 +1,57 @@
+{
+  "index": [
+    "filebeat-*"
+  ],
+  "interval": "1m",
+  "from": "now-6m",
+  "enabled": true,
+  "author": [
+    "soc-lab"
+  ],
+  "tags": [
+    "soc-lab",
+    "ssh"
+  ],
+  "max_signals": 100,
+  "false_positives": [
+    "Users mistyping their password"
+  ],
+  "rule_id": "soclab-ssh-bruteforce",
+  "name": "SSH Brute Force: Many Failed Logins from One Source",
+  "description": "Five or more failed SSH logins from the same source IP within the rule window.",
+  "type": "threshold",
+  "language": "kuery",
+  "query": "event.dataset:\"system.auth\" and event.category:\"authentication\" and event.outcome:\"failure\"",
+  "threshold": {
+    "field": [
+      "source.ip"
+    ],
+    "value": 5
+  },
+  "severity": "medium",
+  "risk_score": 47,
+  "threat": [
+    {
+      "framework": "MITRE ATT&CK",
+      "tactic": {
+        "id": "TA0006",
+        "name": "Credential Access",
+        "reference": "https://attack.mitre.org/tactics/TA0006/"
+      },
+      "technique": [
+        {
+          "id": "T1110",
+          "name": "Brute Force",
+          "reference": "https://attack.mitre.org/techniques/T1110/",
+          "subtechnique": [
+            {
+              "id": "T1110.001",
+              "name": "Password Guessing",
+              "reference": "https://attack.mitre.org/techniques/T1110/001/"
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
